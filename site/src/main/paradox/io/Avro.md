@@ -123,11 +123,7 @@ import com.spotify.scio.util.AvroTrusted
 
 object MyJob extends AvroTrusted {
   private val Default = MyRecord.newBuilder().build()
-
-  def main(cmdlineArgs: Array[String]): Unit = {
-    val (sc, args) = ContextAndArgs(cmdlineArgs)
-    // ...
-  }
+  def main(cmdlineArgs: Array[String]): Unit = ???
 }
 ```
 
@@ -138,7 +134,7 @@ object MyJob extends AvroTrusted with JobWithAvroVals // correct
 object MyJob extends JobWithAvroVals with AvroTrusted // fails: JobWithAvroVals initializes first
 ```
 
-A superclass constructor and its arguments run before `AvroTrusted`. Other objects that initialize earlier are also not covered. In these cases, mix `AvroTrusted` into them too, or call `AvroClassTrust.install()` earlier.
+Superclass constructors, their arguments, and objects that initialize earlier run before `AvroTrusted`. Mix `AvroTrusted` into them too, or call `AvroClassTrust.install()` earlier.
 
 In Java, call `AvroClassTrust.install()` in a static block before the static fields:
 
@@ -149,4 +145,4 @@ public class MyTask {
 }
 ```
 
-To trust classes that are not generated, for example reflect records, use the `--avroTrustedPackages` pipeline option or `AvroClassTrust.trustPackages`. The `org.apache.avro.SERIALIZABLE_PACKAGES` system property does not reach Beam workers. Avro also reads it only once, at the first class check.
+To trust classes that are not generated, for example reflect records, use the `--avroTrustedPackages` pipeline option or `AvroClassTrust.trustPackages`. The `org.apache.avro.SERIALIZABLE_PACKAGES` system property does not reach Beam workers.

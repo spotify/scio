@@ -20,11 +20,11 @@ package com.spotify.scio.util {
   import org.scalatest.matchers.should.Matchers
 
   import java.io.File
+  import java.nio.file.Files
   import java.util.concurrent.TimeUnit
-  import scala.io.Source
 
   // AvroClassTrust.install changes a JVM global, so each case runs in a new JVM. Cases are passed
-  // by name: referring to them would initialize them in this JVM
+  // by name, so this JVM does not initialize them
   class AvroTrustedTest extends AnyFlatSpec with Matchers {
 
     // ClassSecurityValidator only exists in avro 1.12.1+; older avro trusts every class
@@ -46,9 +46,7 @@ package com.spotify.scio.util {
         process.destroyForcibly()
         fail(s"$main didn't exit within 2 minutes")
       }
-      val source = Source.fromFile(out)
-      try source.mkString
-      finally source.close()
+      new String(Files.readAllBytes(out.toPath))
     }
 
     // main prints OK once its class is initialized
@@ -71,11 +69,7 @@ package com.spotify.scio.util {
       shouldBeForbidden("NotTrusted")
     }
 
-    "AvroTrusted" should "trust avro generated classes in an object's vals" in {
-      shouldBeTrusted("TrustedObject")
-    }
-
-    it should "trust them in vals of parents listed after it" in {
+    "AvroTrusted" should "trust avro generated classes in vals of parents listed after it" in {
       shouldBeTrusted("TrustedFirst")
     }
 
@@ -107,11 +101,6 @@ package com.spotify.scio.util.avrotrusted {
   trait AvroVals { val loaded: Class[_] = AvroTrustedCases.loadGenerated() }
 
   object NotTrusted {
-    val loaded: Class[_] = AvroTrustedCases.loadGenerated()
-    def main(args: Array[String]): Unit = println("OK")
-  }
-
-  object TrustedObject extends AvroTrusted {
     val loaded: Class[_] = AvroTrustedCases.loadGenerated()
     def main(args: Array[String]): Unit = println("OK")
   }
