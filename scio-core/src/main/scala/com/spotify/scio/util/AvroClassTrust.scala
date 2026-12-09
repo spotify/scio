@@ -115,8 +115,9 @@ object AvroClassTrust {
 
   /**
    * Idempotent. Called when creating a [[com.spotify.scio.ScioContext]], by scio's avro readers and
-   * coders, and on Beam worker JVMs by [[AvroClassTrustInitializer]]. Call it before reading avro
-   * records by other means, e.g. generated builders creating nested records.
+   * coders, and on Beam worker JVMs by [[AvroClassTrustInitializer]]. Call it, or mix in
+   * [[AvroTrusted]], before reading avro records by other means, e.g. generated builders creating
+   * nested records.
    */
   def install(): Unit = installed
 

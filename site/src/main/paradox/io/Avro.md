@@ -95,3 +95,58 @@ def result =  sc.map(fn).saveAsAvroFile("gs://path-to-data/lake/output", schema 
 * Follow Avro [guidelines](https://avro.apache.org/docs/current/spec.html), especially the one about [schema evolution](http://avro.apache.org/docs/current/spec.html#Schema+Resolution)
 * Wherever possible use specific records
 * Use `Builder` pattern to construct Avro records
+
+## Trust Avro classes outside a ScioContext
+
+Avro 1.12.2 and later reject classes that are not trusted, including classes that the Avro compiler generates. The error is:
+
+```
+java.lang.SecurityException: Forbidden com.example.MyRecord! This class is not trusted to be included in Avro schemas.
+```
+
+Scio trusts generated classes, the classes of reflect record fields, and the packages in `--avroTrustedPackages`. Scio sets this trust in these places:
+
+* when you create a `ScioContext`
+* in the Scio Avro IOs and coders
+* on Beam workers
+
+Avro code that runs before these places, or in a JVM without them, fails. Examples:
+
+* a `val` in a main object that builds a record before `ContextAndArgs`, for example `MyRecord.newBuilder().build()`
+* a task that reads or writes Avro without a `ScioContext`, for example a Flyte `SdkRunnableTask`
+* a test helper object that creates Avro readers or writers
+
+To trust Avro classes in these places, mix in `AvroTrusted`. It sets the trust before the vals of the class or object:
+
+```scala
+import com.spotify.scio.util.AvroTrusted
+
+object MyJob extends AvroTrusted {
+  private val Default = MyRecord.newBuilder().build()
+
+  def main(cmdlineArgs: Array[String]): Unit = {
+    val (sc, args) = ContextAndArgs(cmdlineArgs)
+    // ...
+  }
+}
+```
+
+Parents initialize first, from left to right. Put `AvroTrusted` before each parent that has Avro vals:
+
+```scala
+object MyJob extends AvroTrusted with JobWithAvroVals // correct
+object MyJob extends JobWithAvroVals with AvroTrusted // fails: JobWithAvroVals initializes first
+```
+
+A superclass constructor and its arguments run before `AvroTrusted`. Other objects that initialize earlier are also not covered. In these cases, mix `AvroTrusted` into them too, or call `AvroClassTrust.install()` earlier.
+
+In Java, call `AvroClassTrust.install()` in a static block before the static fields:
+
+```java
+public class MyTask {
+  static { com.spotify.scio.util.AvroClassTrust.install(); }
+  private static final MyRecord DEFAULT = MyRecord.newBuilder().build();
+}
+```
+
+To trust classes that are not generated, for example reflect records, use the `--avroTrustedPackages` pipeline option or `AvroClassTrust.trustPackages`. The `org.apache.avro.SERIALIZABLE_PACKAGES` system property does not reach Beam workers. Avro also reads it only once, at the first class check.
