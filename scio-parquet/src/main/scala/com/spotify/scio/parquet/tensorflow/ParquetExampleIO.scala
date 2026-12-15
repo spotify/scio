@@ -95,7 +95,7 @@ final case class ParquetExampleIO(path: String) extends ScioIO[Example] {
     conf: Configuration,
     params: ReadP
   ): SCollection[Example] = {
-    GcsConnectorUtil.setInputPaths(sc, conf, path)
+    GcsConnectorUtil.setInputPaths(conf, path)
     conf.setClass(
       "mapreduce.job.inputformat.class",
       classOf[TensorflowExampleParquetInputFormat],
