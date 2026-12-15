@@ -29,9 +29,6 @@ import scala.util.Try
 
 private[parquet] object GcsConnectorUtil {
 
-  private val AuthType = "fs.gs.auth.type"
-  private val ApplicationDefault = "APPLICATION_DEFAULT"
-
   /**
    * Sets Hadoop credential configuration for gcs-connector 3.x. This is needed since
    * [[FileInputFormat.setInputPaths]] and the HadoopFormatIO-based read validate and list paths on
@@ -47,17 +44,16 @@ private[parquet] object GcsConnectorUtil {
    */
   def setCredentials(conf: Configuration): Unit =
     if (Try(GoogleCredentials.getApplicationDefault()).isSuccess) {
-      conf.set(AuthType, ApplicationDefault)
+      conf.set("fs.gs.auth.type", "APPLICATION_DEFAULT")
     } else {
-      conf.set(AuthType, "UNAUTHENTICATED")
+      conf.set("fs.gs.auth.type", "UNAUTHENTICATED")
       conf.setBoolean("fs.gs.auth.service.account.enable", false)
       conf.setBoolean("fs.gs.auth.null.enable", true)
     }
 
+  // Only needed for the UNAUTHENTICATED fallback, which must not be shipped to Dataflow workers.
   def unsetCredentials(conf: Configuration): Unit = {
-    conf.unset(AuthType)
-    conf.unset("fs.gs.auth.service.account.json.keyfile")
-    conf.unset("fs.gs.auth.access.token.provider.impl")
+    conf.unset("fs.gs.auth.type")
     conf.unset("fs.gs.auth.null.enable")
     conf.unset("fs.gs.auth.service.account.enable")
   }
@@ -72,9 +68,9 @@ private[parquet] object GcsConnectorUtil {
 
     // APPLICATION_DEFAULT resolves correctly on Dataflow workers, so it is kept: the launcher may
     // still list GCS paths with this configuration after this point (HadoopFormatIO on Runner v1).
-    // Anything else would interfere with credentials in Dataflow workers.
     if (
-      !ScioUtil.isLocalRunner(sc.options.getRunner) && conf.get(AuthType) != ApplicationDefault
+      !ScioUtil.isLocalRunner(sc.options.getRunner) &&
+      conf.get("fs.gs.auth.type") != "APPLICATION_DEFAULT"
     ) {
       GcsConnectorUtil.unsetCredentials(conf)
     }
