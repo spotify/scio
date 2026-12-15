@@ -19,8 +19,6 @@ package com.spotify.scio.parquet
 
 import com.google.auth.oauth2.GoogleCredentials
 import com.google.cloud.hadoop.util.AccessTokenProvider
-import com.spotify.scio.ScioContext
-import com.spotify.scio.util.ScioUtil
 import org.apache.hadoop.conf.Configuration
 import org.apache.hadoop.mapreduce.lib.input.FileInputFormat
 import org.apache.hadoop.util.StringUtils
@@ -51,29 +49,13 @@ private[parquet] object GcsConnectorUtil {
       conf.setBoolean("fs.gs.auth.null.enable", true)
     }
 
-  // Only needed for the UNAUTHENTICATED fallback, which must not be shipped to Dataflow workers.
-  def unsetCredentials(conf: Configuration): Unit = {
-    conf.unset("fs.gs.auth.type")
-    conf.unset("fs.gs.auth.null.enable")
-    conf.unset("fs.gs.auth.service.account.enable")
-  }
-
-  def setInputPaths(sc: ScioContext, conf: Configuration, path: String): Unit = {
+  def setInputPaths(conf: Configuration, path: String): Unit = {
     // This is needed since `FileInputFormat.setInputPaths` validates paths locally and requires
     // the user's GCP credentials.
     GcsConnectorUtil.setCredentials(conf)
     // Split comma-separated paths and escape each individually to preserve URI schemes (gs://)
     val escaped = path.split(",").map(StringUtils.escapeString).mkString(",")
     conf.set(FileInputFormat.INPUT_DIR, escaped)
-
-    // APPLICATION_DEFAULT resolves correctly on Dataflow workers, so it is kept: the launcher may
-    // still list GCS paths with this configuration after this point (HadoopFormatIO on Runner v1).
-    if (
-      !ScioUtil.isLocalRunner(sc.options.getRunner) &&
-      conf.get("fs.gs.auth.type") != "APPLICATION_DEFAULT"
-    ) {
-      GcsConnectorUtil.unsetCredentials(conf)
-    }
   }
 }
 

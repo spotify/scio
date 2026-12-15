@@ -88,7 +88,7 @@ final case class ParquetTypeIO[T: ClassTag: Coder: ParquetType](
   private def readLegacy(sc: ScioContext, conf: Configuration, params: ReadP): SCollection[T] = {
     val cls = ScioUtil.classOf[T]
     val filePattern = ScioUtil.filePattern(path, params.suffix)
-    GcsConnectorUtil.setInputPaths(sc, conf, filePattern)
+    GcsConnectorUtil.setInputPaths(conf, filePattern)
     tpe.setupInput(conf)
     conf.setClass("key.class", classOf[Void], classOf[Void])
     conf.setClass("value.class", cls, cls)

@@ -238,7 +238,7 @@ object ParquetAvroIO {
       coder: Coder[T]
     ): SCollection[T] = {
       val filePattern = ScioUtil.filePattern(path, suffix)
-      GcsConnectorUtil.setInputPaths(sc, confOrDefault, filePattern)
+      GcsConnectorUtil.setInputPaths(confOrDefault, filePattern)
       confOrDefault.setClass(
         "mapreduce.job.inputformat.class",
         classOf[AvroParquetInputFormat[T]],
