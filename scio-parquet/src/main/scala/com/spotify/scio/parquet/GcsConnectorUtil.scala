@@ -17,7 +17,7 @@
 
 package com.spotify.scio.parquet
 
-import com.google.auth.oauth2.{GoogleCredentials, ServiceAccountCredentials}
+import com.google.auth.oauth2.GoogleCredentials
 import com.google.cloud.hadoop.util.AccessTokenProvider
 import com.spotify.scio.ScioContext
 import com.spotify.scio.util.ScioUtil
@@ -25,46 +25,37 @@ import org.apache.hadoop.conf.Configuration
 import org.apache.hadoop.mapreduce.lib.input.FileInputFormat
 import org.apache.hadoop.util.StringUtils
 
-import java.io.File
-import java.util.Locale
-import scala.util.{Success, Try}
+import scala.util.Try
 
 private[parquet] object GcsConnectorUtil {
 
+  private val AuthType = "fs.gs.auth.type"
+  private val ApplicationDefault = "APPLICATION_DEFAULT"
+
   /**
-   * Attempts to set Hadoop credential configuration when running locally. This is needed since
-   * [[FileInputFormat.setInputPaths]] validates paths locally and requires the user's GCP
-   * credentials.
+   * Sets Hadoop credential configuration for gcs-connector 3.x. This is needed since
+   * [[FileInputFormat.setInputPaths]] and the HadoopFormatIO-based read validate and list paths on
+   * the launcher, which requires the user's GCP credentials.
    *
-   * In order of precedence, credentials will be searched for: (1) in the
-   * GOOGLE_APPLICATION_CREDENTIALS environment variable (2) in user's home
-   * .config/gcloud/application_default_credentials.json file
+   * If Application Default Credentials are available, `fs.gs.auth.type` is set to
+   * `APPLICATION_DEFAULT`. The credentials are then resolved wherever the configuration is used:
+   * GOOGLE_APPLICATION_CREDENTIALS or the gcloud ADC file on the launcher, the metadata server on
+   * Dataflow workers. No machine-specific path is written, so the configuration is safe to ship to
+   * workers.
    *
-   * If neither of these paths exist, `fs.gs.auth.null.enable` will be set (to enable unit testing).
+   * Otherwise the connector is set to unauthenticated (to enable unit testing).
    */
-  def setCredentials(conf: Configuration): Unit = {
-    Try(GoogleCredentials.getApplicationDefault()).map {
-      case _: ServiceAccountCredentials => getWellKnownCredentialFile.map(_.toString)
-      case _                            => None
-    } match {
-      case Success(Some(sa)) =>
-        conf.set("fs.gs.auth.type", "SERVICE_ACCOUNT_JSON_KEYFILE")
-        conf.set("fs.gs.auth.service.account.json.keyfile", sa)
-      case Success(None) =>
-        conf.set("fs.gs.auth.type", "ACCESS_TOKEN_PROVIDER")
-        conf.set(
-          "fs.gs.auth.access.token.provider.impl",
-          "com.spotify.scio.parquet.ApplicationDefaultTokenProvider"
-        )
-      case _ =>
-        conf.set("fs.gs.auth.type", "UNAUTHENTICATED")
-        conf.setBoolean("fs.gs.auth.service.account.enable", false)
-        conf.setBoolean("fs.gs.auth.null.enable", true)
+  def setCredentials(conf: Configuration): Unit =
+    if (Try(GoogleCredentials.getApplicationDefault()).isSuccess) {
+      conf.set(AuthType, ApplicationDefault)
+    } else {
+      conf.set(AuthType, "UNAUTHENTICATED")
+      conf.setBoolean("fs.gs.auth.service.account.enable", false)
+      conf.setBoolean("fs.gs.auth.null.enable", true)
     }
-  }
 
   def unsetCredentials(conf: Configuration): Unit = {
-    conf.unset("fs.gs.auth.type")
+    conf.unset(AuthType)
     conf.unset("fs.gs.auth.service.account.json.keyfile")
     conf.unset("fs.gs.auth.access.token.provider.impl")
     conf.unset("fs.gs.auth.null.enable")
@@ -79,29 +70,14 @@ private[parquet] object GcsConnectorUtil {
     val escaped = path.split(",").map(StringUtils.escapeString).mkString(",")
     conf.set(FileInputFormat.INPUT_DIR, escaped)
 
-    // It will interfere with credentials in Dataflow workers
-    if (!ScioUtil.isLocalRunner(sc.options.getRunner)) {
+    // APPLICATION_DEFAULT resolves correctly on Dataflow workers, so it is kept: the launcher may
+    // still list GCS paths with this configuration after this point (HadoopFormatIO on Runner v1).
+    // Anything else would interfere with credentials in Dataflow workers.
+    if (
+      !ScioUtil.isLocalRunner(sc.options.getRunner) && conf.get(AuthType) != ApplicationDefault
+    ) {
       GcsConnectorUtil.unsetCredentials(conf)
     }
-  }
-
-  // Adapted from com.google.auth.oauth2.DefaultCredentialsProvider
-  private def getWellKnownCredentialFile: Option[File] = {
-    sys.env
-      .get("GOOGLE_APPLICATION_CREDENTIALS")
-      .map(new File(_))
-      .filter(_.exists())
-      .orElse {
-        val os = sys.props.getOrElse("os.name", "").toLowerCase(Locale.US)
-        val cloudRootPath = if (os.contains("windows")) {
-          new File(sys.env("APPDATA"))
-        } else {
-          new File(sys.props.getOrElse("user.home", ""), ".config")
-        }
-        Some(
-          new File(cloudRootPath, "gcloud/application_default_credentials.json")
-        ).filter(_.exists())
-      }
   }
 }
 

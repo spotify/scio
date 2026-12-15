@@ -17,22 +17,32 @@
 
 package com.spotify.scio.parquet
 
+import com.google.auth.oauth2.GoogleCredentials
 import com.spotify.scio.ScioContext
+import org.apache.beam.sdk.{Pipeline, PipelineResult, PipelineRunner}
+import org.apache.beam.sdk.options.PipelineOptionsFactory
 import org.apache.hadoop.mapreduce.lib.input.FileInputFormat
 import org.apache.hadoop.util.StringUtils
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import scala.util.Try
+
+class NonLocalRunner extends PipelineRunner[PipelineResult] {
+  override def run(pipeline: Pipeline): PipelineResult =
+    throw new UnsupportedOperationException
+}
+
 class GcsConnectorUtilTest extends AnyFlatSpec with Matchers {
 
-  "setCredentials" should "set SERVICE_ACCOUNT_JSON_KEYFILE auth type for service account credentials" in {
+  "setCredentials" should "set APPLICATION_DEFAULT auth type when ADC is available" in {
     val conf = ParquetConfiguration.empty()
-    sys.env.get("GOOGLE_APPLICATION_CREDENTIALS").foreach { _ =>
-      GcsConnectorUtil.setCredentials(conf)
-      val authType = conf.get("fs.gs.auth.type")
-      authType should (
-        equal("SERVICE_ACCOUNT_JSON_KEYFILE") or equal("ACCESS_TOKEN_PROVIDER")
-      )
+    GcsConnectorUtil.setCredentials(conf)
+    if (Try(GoogleCredentials.getApplicationDefault()).isSuccess) {
+      conf.get("fs.gs.auth.type") shouldBe "APPLICATION_DEFAULT"
+      conf.get("fs.gs.auth.service.account.json.keyfile") shouldBe null
+    } else {
+      conf.get("fs.gs.auth.type") shouldBe "UNAUTHENTICATED"
     }
   }
 
@@ -43,6 +53,18 @@ class GcsConnectorUtilTest extends AnyFlatSpec with Matchers {
 
     GcsConnectorUtil.unsetCredentials(conf)
     conf.get("fs.gs.auth.type") shouldBe null
+  }
+
+  "setInputPaths" should "keep APPLICATION_DEFAULT auth type for non-local runners" in {
+    val opts = PipelineOptionsFactory.create()
+    opts.setRunner(classOf[NonLocalRunner])
+    val conf = ParquetConfiguration.empty()
+    GcsConnectorUtil.setInputPaths(ScioContext(opts), conf, "gs://bucket/path/*.parquet")
+    if (Try(GoogleCredentials.getApplicationDefault()).isSuccess) {
+      conf.get("fs.gs.auth.type") shouldBe "APPLICATION_DEFAULT"
+    } else {
+      conf.get("fs.gs.auth.type") shouldBe null
+    }
   }
 
   private def getInputPaths(sc: ScioContext, path: String): Array[String] = {
