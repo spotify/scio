@@ -95,7 +95,7 @@ final case class ParquetExampleIO(path: String) extends ScioIO[Example] {
     conf: Configuration,
     params: ReadP
   ): SCollection[Example] = {
-    GcsConnectorUtil.setInputPaths(conf, path)
+    GcsConnectorUtil.setInputPaths(sc, conf, path)
     conf.setClass(
       "mapreduce.job.inputformat.class",
       classOf[TensorflowExampleParquetInputFormat],
@@ -170,7 +170,7 @@ final case class ParquetExampleIO(path: String) extends ScioIO[Example] {
     val dynamicDestinations = DynamicFileDestinations
       .constant(fp, SerializableFunctions.identity[Example])
     val jobConf = ParquetConfiguration.ofNullable(conf)
-    if (isLocalRunner) GcsConnectorUtil.setCredentials(jobConf)
+    if (isLocalRunner) GcsConnectorUtil.setCredentials(jobConf, isLocal = true)
     val sink = new ParquetExampleFileBasedSink(
       StaticValueProvider.of(tempDirectory),
       dynamicDestinations,

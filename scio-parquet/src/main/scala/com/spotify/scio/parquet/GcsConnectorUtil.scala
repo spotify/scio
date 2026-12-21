@@ -19,6 +19,8 @@ package com.spotify.scio.parquet
 
 import com.google.auth.oauth2.GoogleCredentials
 import com.google.cloud.hadoop.util.AccessTokenProvider
+import com.spotify.scio.ScioContext
+import com.spotify.scio.util.ScioUtil
 import org.apache.hadoop.conf.Configuration
 import org.apache.hadoop.mapreduce.lib.input.FileInputFormat
 import org.apache.hadoop.util.StringUtils
@@ -32,27 +34,25 @@ private[parquet] object GcsConnectorUtil {
    * [[FileInputFormat.setInputPaths]] and the HadoopFormatIO-based read validate and list paths on
    * the launcher, which requires the user's GCP credentials.
    *
-   * If Application Default Credentials are available, `fs.gs.auth.type` is set to
-   * `APPLICATION_DEFAULT`. The credentials are then resolved wherever the configuration is used:
-   * GOOGLE_APPLICATION_CREDENTIALS or the gcloud ADC file on the launcher, the metadata server on
-   * Dataflow workers. No machine-specific path is written, so the configuration is safe to ship to
-   * workers.
+   * `fs.gs.auth.type` is set to `APPLICATION_DEFAULT`, which is resolved wherever the configuration
+   * is used: GOOGLE_APPLICATION_CREDENTIALS or the gcloud ADC file on the launcher, the metadata
+   * server on Dataflow workers. No machine-specific path is written, so the configuration is safe
+   * to ship to workers.
    *
-   * Otherwise the connector is set to unauthenticated (to enable unit testing).
+   * Local runners without Application Default Credentials fall back to `UNAUTHENTICATED` (to enable
+   * unit testing). Remote runners never do, so workers never call GCS anonymously.
    */
-  def setCredentials(conf: Configuration): Unit =
-    if (Try(GoogleCredentials.getApplicationDefault()).isSuccess) {
+  def setCredentials(conf: Configuration, isLocal: Boolean): Unit =
+    if (!isLocal || Try(GoogleCredentials.getApplicationDefault()).isSuccess) {
       conf.set("fs.gs.auth.type", "APPLICATION_DEFAULT")
     } else {
       conf.set("fs.gs.auth.type", "UNAUTHENTICATED")
-      conf.setBoolean("fs.gs.auth.service.account.enable", false)
-      conf.setBoolean("fs.gs.auth.null.enable", true)
     }
 
-  def setInputPaths(conf: Configuration, path: String): Unit = {
+  def setInputPaths(sc: ScioContext, conf: Configuration, path: String): Unit = {
     // This is needed since `FileInputFormat.setInputPaths` validates paths locally and requires
     // the user's GCP credentials.
-    GcsConnectorUtil.setCredentials(conf)
+    GcsConnectorUtil.setCredentials(conf, ScioUtil.isLocalRunner(sc.options.getRunner))
     // Split comma-separated paths and escape each individually to preserve URI schemes (gs://)
     val escaped = path.split(",").map(StringUtils.escapeString).mkString(",")
     conf.set(FileInputFormat.INPUT_DIR, escaped)
