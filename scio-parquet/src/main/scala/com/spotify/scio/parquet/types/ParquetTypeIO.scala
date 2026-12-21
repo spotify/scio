@@ -144,7 +144,7 @@ final case class ParquetTypeIO[T: ClassTag: Coder: ParquetType](
     val dynamicDestinations = DynamicFileDestinations
       .constant(fp, SerializableFunctions.identity[T])
     val jobConf = ParquetConfiguration.ofNullable(conf)
-    if (isLocalRunner) GcsConnectorUtil.setCredentials(jobConf)
+    if (isLocalRunner) GcsConnectorUtil.setCredentials(jobConf, isLocal = true)
     val sink = new ParquetTypeFileBasedSink[T](
       StaticValueProvider.of(tempDirectory),
       dynamicDestinations,

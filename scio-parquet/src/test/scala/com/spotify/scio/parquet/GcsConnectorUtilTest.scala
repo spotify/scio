@@ -17,32 +17,32 @@
 
 package com.spotify.scio.parquet
 
+import com.google.auth.oauth2.GoogleCredentials
 import com.spotify.scio.ScioContext
 import org.apache.hadoop.mapreduce.lib.input.FileInputFormat
 import org.apache.hadoop.util.StringUtils
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import scala.util.Try
+
 class GcsConnectorUtilTest extends AnyFlatSpec with Matchers {
 
-  "setCredentials" should "set SERVICE_ACCOUNT_JSON_KEYFILE auth type for service account credentials" in {
+  "setCredentials" should "set APPLICATION_DEFAULT for local runners when ADC is available" in {
     val conf = ParquetConfiguration.empty()
-    sys.env.get("GOOGLE_APPLICATION_CREDENTIALS").foreach { _ =>
-      GcsConnectorUtil.setCredentials(conf)
-      val authType = conf.get("fs.gs.auth.type")
-      authType should (
-        equal("SERVICE_ACCOUNT_JSON_KEYFILE") or equal("ACCESS_TOKEN_PROVIDER")
-      )
+    GcsConnectorUtil.setCredentials(conf, isLocal = true)
+    if (Try(GoogleCredentials.getApplicationDefault()).isSuccess) {
+      conf.get("fs.gs.auth.type") shouldBe "APPLICATION_DEFAULT"
+    } else {
+      conf.get("fs.gs.auth.type") shouldBe "UNAUTHENTICATED"
     }
+    conf.get("fs.gs.auth.service.account.json.keyfile") shouldBe null
   }
 
-  it should "set auth type and clear it on unset" in {
+  it should "always set APPLICATION_DEFAULT for remote runners" in {
     val conf = ParquetConfiguration.empty()
-    GcsConnectorUtil.setCredentials(conf)
-    conf.get("fs.gs.auth.type") should not be null
-
-    GcsConnectorUtil.unsetCredentials(conf)
-    conf.get("fs.gs.auth.type") shouldBe null
+    GcsConnectorUtil.setCredentials(conf, isLocal = false)
+    conf.get("fs.gs.auth.type") shouldBe "APPLICATION_DEFAULT"
   }
 
   private def getInputPaths(sc: ScioContext, path: String): Array[String] = {
