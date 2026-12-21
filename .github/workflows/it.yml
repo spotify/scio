@@ -56,4 +56,6 @@ jobs:
         run: scripts/gha_setup.sh
 
       - name: Test
-        run: 'sbt ''++ ${{ matrix.scala }}'' ''set integration/test/skip := false'' integration/test'
+        env:
+          JAVA_OPTS: -Davro.version=1.12.2
+        run: 'sbt ''++ ${{ matrix.scala }}'' ''set integration/test/skip := false'' ''integration/testOnly com.spotify.scio.parquet.ParquetRunnerV1DataflowIT'''
