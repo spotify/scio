@@ -434,7 +434,7 @@ jobs:
       - name: Test
         env:
           JAVA_OPTS: '-Davro.version=1.11.5'
-        run: sbt '++ ${{ matrix.scala }}' 'scio-core/testOnly com.spotify.scio.util.AvroClassTrustTest' scio-avro/test scio-parquet/test scio-smb/test
+        run: sbt '++ ${{ matrix.scala }}' 'scio-core/testOnly com.spotify.scio.util.AvroClassTrustTest com.spotify.scio.util.AvroTrustedTest' scio-avro/test scio-parquet/test scio-smb/test
 
   it-test:
     name: Integration Test

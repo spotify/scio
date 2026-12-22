@@ -278,7 +278,7 @@ ThisBuild / githubWorkflowAddedJobs ++= Seq(
         // users pinning avro 1.11 have no ClassSecurityValidator
         WorkflowStep.Sbt(
           List(
-            "scio-core/testOnly com.spotify.scio.util.AvroClassTrustTest",
+            "scio-core/testOnly com.spotify.scio.util.AvroClassTrustTest com.spotify.scio.util.AvroTrustedTest",
             "scio-avro/test",
             "scio-parquet/test",
             "scio-smb/test"
