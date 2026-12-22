@@ -26,6 +26,7 @@ import org.apache.beam.sdk.PipelineResult
 import org.apache.beam.sdk.extensions.gcp.options.GcpOptions
 import org.apache.beam.sdk.io.FileSystems
 import org.apache.beam.sdk.options.PipelineOptionsFactory
+import org.apache.hadoop.fs.Path
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -84,6 +85,17 @@ class ParquetRunnerV1DataflowIT extends AnyFlatSpec with Matchers {
       val (sc2, _) = ContextAndArgs(
         args("parquet-runner-v1-dataflow-it-read", "--experiments=disable_runner_v2")
       )
+
+      // The launcher lists the input with the configuration that setInputPaths prepares. If the
+      // credentials are wrong, Beam only logs the failed listing and the workers still read the
+      // files, so the job alone does not catch the bug. Check the listing directly.
+      val launcherConf = ParquetConfiguration.of(
+        "fs.gs.impl.disable.cache" -> true,
+        "fs.gs.http.max.retry" -> 1
+      )
+      GcsConnectorUtil.setInputPaths(sc2, launcherConf, s"$dir/avro/*.parquet")
+      val glob = new Path(s"$dir/avro/*.parquet")
+      glob.getFileSystem(launcherConf).globStatus(glob) should not be empty
       sc2
         .parquetAvroFile[Account](s"$dir/avro/*.parquet", conf = readConf)
         .map(_ => ScioMetrics.counter("parquetAvro").inc())
