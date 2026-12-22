@@ -148,14 +148,27 @@ public abstract class FileOperations<V> implements Serializable, HasDisplayData 
     if (budgetBytes <= 0) {
       return createWriter(resourceId);
     }
+    final StagedUploadChannel staged;
+    try {
+      staged =
+          new StagedUploadChannel(
+              resourceId.toString(),
+              () -> FileSystems.create(resourceId, mimeType),
+              budgetBytes,
+              opts.getSortedBucketWriteUploadAttempts(),
+              UPLOAD_INITIAL_BACKOFF_MILLIS);
+    } catch (IOException e) {
+      // For example, the temp directory is missing or full. Write directly, as without staging.
+      LOG.warn("Failed to create a local staging file, writing {} directly", resourceId, e);
+      return createWriter(resourceId);
+    }
     final Writer<V> writer = new Writer<>(createSink(), compression);
-    writer.prepareWrite(
-        new StagedUploadChannel(
-            resourceId.toString(),
-            () -> FileSystems.create(resourceId, mimeType),
-            budgetBytes,
-            opts.getSortedBucketWriteUploadAttempts(),
-            UPLOAD_INITIAL_BACKOFF_MILLIS));
+    try {
+      writer.prepareWrite(staged);
+    } catch (Throwable e) {
+      staged.discard();
+      throw e;
+    }
     return writer;
   }
 
@@ -263,8 +276,13 @@ public abstract class FileOperations<V> implements Serializable, HasDisplayData 
       try {
         sink.flush();
       } catch (IOException e) {
-        // always close channel
-        channel.close();
+        if (rawChannel instanceof StagedUploadChannel) {
+          // Do not upload a file that is not complete.
+          ((StagedUploadChannel) rawChannel).discard();
+        } else {
+          // always close channel
+          channel.close();
+        }
         throw e;
       }
       channel.close();

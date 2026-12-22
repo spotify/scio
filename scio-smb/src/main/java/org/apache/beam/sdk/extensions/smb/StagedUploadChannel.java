@@ -64,6 +64,8 @@ class StagedUploadChannel implements WritableByteChannel {
       Metrics.counter(StagedUploadChannel.class, "SortedBucketSink-FilesStaged");
   private static final Counter filesSpilled =
       Metrics.counter(StagedUploadChannel.class, "SortedBucketSink-FilesSpilledToRemote");
+  private static final Counter localWriteFailures =
+      Metrics.counter(StagedUploadChannel.class, "SortedBucketSink-LocalWriteFailures");
   private static final Counter uploadRetries =
       Metrics.counter(StagedUploadChannel.class, "SortedBucketSink-UploadRetries");
 
@@ -116,6 +118,7 @@ class StagedUploadChannel implements WritableByteChannel {
     }
     final int n = src.remaining();
     if (remote == null && !tryReserve(n)) {
+      LOG.info("SMB local staging budget of {} bytes is full", budgetBytes);
       spillToRemote();
     }
     if (remote == null) {
@@ -127,7 +130,11 @@ class StagedUploadChannel implements WritableByteChannel {
         throw e;
       } catch (IOException e) {
         // For example, the local disk is full. Stream to the destination instead of failing.
-        LOG.warn("Failed to stage SMB output for {} on local disk", destination, e);
+        LOG.warn(
+            "Failed to stage SMB output for {} on local disk, streaming it directly",
+            destination,
+            e);
+        localWriteFailures.inc();
         src.position(srcPosition);
         local.truncate(localPosition);
         spillToRemote();
@@ -197,10 +204,7 @@ class StagedUploadChannel implements WritableByteChannel {
 
   /** Copies the staged bytes to a new destination channel, then streams the rest to it. */
   private void spillToRemote() throws IOException {
-    LOG.info(
-        "SMB local staging budget of {} bytes is full, streaming {} directly",
-        budgetBytes,
-        destination);
+    LOG.info("Streaming SMB output {} directly, without local staging", destination);
     filesSpilled.inc();
     local.close();
     try {

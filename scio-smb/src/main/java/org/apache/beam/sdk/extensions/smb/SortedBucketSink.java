@@ -708,6 +708,7 @@ public class SortedBucketSink<K1, K2, V> extends PTransform<PCollection<V>, Writ
 
         // If bucket hasn't been written, write empty file
         if (!writtenTmpBuckets.containsKey(id)) {
+          // An empty file is small, so it is written directly, without local staging.
           fileOperations.createWriter(finalDst).close();
           bucketDstConsumer.accept(KV.of(id, finalDst));
         } else {
