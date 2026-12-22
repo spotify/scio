@@ -154,6 +154,16 @@ public class SortedBucketTransformTest {
   }
 
   @Test
+  public void testSortedBucketTransformWithLocalStaging() throws Exception {
+    transformPipeline
+        .getOptions()
+        .as(SortedBucketOptions.class)
+        .setSortedBucketWriteLocalStagingMb(16);
+    test(SortedBucketSource.Keying.PRIMARY, TargetParallelism.max(), 4);
+    Assert.assertEquals(0, StagedUploadChannel.stagedBytesInUse());
+  }
+
+  @Test
   public void testSortedBucketTransformMinParallelismSecondary() throws Exception {
     test(SortedBucketSource.Keying.PRIMARY_AND_SECONDARY, TargetParallelism.min(), 2);
   }

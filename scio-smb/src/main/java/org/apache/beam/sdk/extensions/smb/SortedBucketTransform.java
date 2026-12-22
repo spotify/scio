@@ -255,6 +255,10 @@ public class SortedBucketTransform<FinalKeyT, FinalValueT> extends PTransform<PB
       this.recordsWritten = recordsWritten;
     }
 
+    void discard() {
+      writer.discard();
+    }
+
     void onComplete() {
       try {
         writer.close();
@@ -459,7 +463,9 @@ public class SortedBucketTransform<FinalKeyT, FinalValueT> extends PTransform<PB
       final Counter recordsWritten =
           Metrics.counter(metricsPrefix, metricsPrefix + "-RecordsWritten");
       try {
-        outputCollector = new OutputCollector<>(fileOperations.createWriter(dst), recordsWritten);
+        outputCollector =
+            new OutputCollector<>(
+                fileOperations.createWriter(dst, context.getPipelineOptions()), recordsWritten);
       } catch (IOException err) {
         throw new RuntimeException("Failed to create file writer for transformed output", err);
       }
@@ -479,6 +485,21 @@ public class SortedBucketTransform<FinalKeyT, FinalValueT> extends PTransform<PB
               bucketId,
               effectiveParallelism,
               context.getPipelineOptions());
+      try {
+        mergeAndWrite(iter, context, outputCollector, window);
+      } catch (RuntimeException ex) {
+        outputCollector.discard();
+        throw ex;
+      }
+      outputCollector.onComplete();
+      out.output(new MergedBucket(bucketId, dst, effectiveParallelism));
+    }
+
+    private void mergeAndWrite(
+        MultiSourceKeyGroupReader<FinalKeyT> iter,
+        ProcessContext context,
+        OutputCollector<FinalValueT> outputCollector,
+        BoundedWindow window) {
       while (true) {
         try {
           KV<FinalKeyT, CoGbkResult> mergedKeyGroup = iter.readNext();
@@ -501,8 +522,6 @@ public class SortedBucketTransform<FinalKeyT, FinalValueT> extends PTransform<PB
           throw new RuntimeException("Failed to write merged key group", ex);
         }
       }
-      outputCollector.onComplete();
-      out.output(new MergedBucket(bucketId, dst, effectiveParallelism));
     }
   }
 

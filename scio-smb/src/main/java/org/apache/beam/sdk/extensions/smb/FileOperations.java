@@ -41,6 +41,7 @@ import org.apache.beam.sdk.io.fs.MatchResult.Metadata;
 import org.apache.beam.sdk.io.fs.ResourceId;
 import org.apache.beam.sdk.metrics.Counter;
 import org.apache.beam.sdk.metrics.Metrics;
+import org.apache.beam.sdk.options.PipelineOptions;
 import org.apache.beam.sdk.transforms.display.DisplayData;
 import org.apache.beam.sdk.transforms.display.DisplayData.Builder;
 import org.apache.beam.sdk.transforms.display.HasDisplayData;
@@ -66,6 +67,8 @@ public abstract class FileOperations<V> implements Serializable, HasDisplayData 
       Metrics.counter(FileOperations.class, "SortedBucketSource-FilesBuffered");
   private static final Counter bytesBuffered =
       Metrics.counter(FileOperations.class, "SortedBucketSource-BytesBuffered");
+
+  private static final long UPLOAD_INITIAL_BACKOFF_MILLIS = 1000L;
 
   private final Compression compression;
   private final String mimeType;
@@ -131,6 +134,28 @@ public abstract class FileOperations<V> implements Serializable, HasDisplayData 
   public Writer<V> createWriter(ResourceId resourceId) throws IOException {
     final Writer<V> writer = new Writer<>(createSink(), compression);
     writer.prepareWrite(FileSystems.create(resourceId, mimeType));
+    return writer;
+  }
+
+  /**
+   * Creates a writer that follows the write options in {@link SortedBucketOptions}. With {@code
+   * sortedBucketWriteLocalStagingMb > 0}, the writer stages the file on local disk and uploads it
+   * on close, with retries. Else it is the same as {@link #createWriter(ResourceId)}.
+   */
+  public Writer<V> createWriter(ResourceId resourceId, PipelineOptions options) throws IOException {
+    final SortedBucketOptions opts = options.as(SortedBucketOptions.class);
+    final long budgetBytes = opts.getSortedBucketWriteLocalStagingMb() * 1024L * 1024L;
+    if (budgetBytes <= 0) {
+      return createWriter(resourceId);
+    }
+    final Writer<V> writer = new Writer<>(createSink(), compression);
+    writer.prepareWrite(
+        new StagedUploadChannel(
+            resourceId.toString(),
+            () -> FileSystems.create(resourceId, mimeType),
+            budgetBytes,
+            opts.getSortedBucketWriteUploadAttempts(),
+            UPLOAD_INITIAL_BACKOFF_MILLIS));
     return writer;
   }
 
@@ -215,6 +240,7 @@ public abstract class FileOperations<V> implements Serializable, HasDisplayData 
 
     private final FileIO.Sink<V> sink;
     private transient WritableByteChannel channel;
+    private transient WritableByteChannel rawChannel;
     private Compression compression;
 
     Writer(FileIO.Sink<V> sink, Compression compression) {
@@ -223,6 +249,7 @@ public abstract class FileOperations<V> implements Serializable, HasDisplayData 
     }
 
     private void prepareWrite(WritableByteChannel channel) throws IOException {
+      this.rawChannel = channel;
       this.channel = compression.writeCompressed(channel);
       sink.open(this.channel);
     }
@@ -241,6 +268,22 @@ public abstract class FileOperations<V> implements Serializable, HasDisplayData 
         throw e;
       }
       channel.close();
+    }
+
+    /**
+     * Gives up the write after a failure. A staged file is deleted and not uploaded. An unstaged
+     * file is closed as before this method existed: the bundle retry overwrites it.
+     */
+    public void discard() {
+      if (rawChannel instanceof StagedUploadChannel) {
+        ((StagedUploadChannel) rawChannel).discard();
+        return;
+      }
+      try {
+        close();
+      } catch (IOException e) {
+        LOG.warn("Failed to close SMB writer after a failed write", e);
+      }
     }
   }
 
