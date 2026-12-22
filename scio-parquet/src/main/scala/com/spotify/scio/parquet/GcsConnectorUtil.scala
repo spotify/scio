@@ -30,9 +30,9 @@ import scala.util.Try
 private[parquet] object GcsConnectorUtil {
 
   /**
-   * Sets Hadoop credential configuration for gcs-connector 3.x. This is needed since
-   * [[FileInputFormat.setInputPaths]] and the HadoopFormatIO-based read validate and list paths on
-   * the launcher, which requires the user's GCP credentials.
+   * Sets Hadoop credential configuration for gcs-connector 3.x. This is needed since the
+   * HadoopFormatIO-based read (used on Dataflow Runner v1) lists paths on the launcher, which
+   * requires the user's GCP credentials.
    *
    * `fs.gs.auth.type` is set to `APPLICATION_DEFAULT`, which is resolved wherever the configuration
    * is used: GOOGLE_APPLICATION_CREDENTIALS or the gcloud ADC file on the launcher, the metadata
@@ -41,17 +41,20 @@ private[parquet] object GcsConnectorUtil {
    *
    * Local runners without Application Default Credentials fall back to `UNAUTHENTICATED` (to enable
    * unit testing). Remote runners never do, so workers never call GCS anonymously.
+   *
+   * A `fs.gs.auth.type` value that the user already set is kept.
    */
   def setCredentials(conf: Configuration, isLocal: Boolean): Unit =
-    if (!isLocal || Try(GoogleCredentials.getApplicationDefault()).isSuccess) {
+    if (conf.get("fs.gs.auth.type") != null) {
+      ()
+    } else if (!isLocal || Try(GoogleCredentials.getApplicationDefault()).isSuccess) {
       conf.set("fs.gs.auth.type", "APPLICATION_DEFAULT")
     } else {
       conf.set("fs.gs.auth.type", "UNAUTHENTICATED")
     }
 
   def setInputPaths(sc: ScioContext, conf: Configuration, path: String): Unit = {
-    // This is needed since `FileInputFormat.setInputPaths` validates paths locally and requires
-    // the user's GCP credentials.
+    // HadoopFormatIO lists the input paths on the launcher with this configuration.
     GcsConnectorUtil.setCredentials(conf, ScioUtil.isLocalRunner(sc.options.getRunner))
     // Split comma-separated paths and escape each individually to preserve URI schemes (gs://)
     val escaped = path.split(",").map(StringUtils.escapeString).mkString(",")
@@ -59,6 +62,10 @@ private[parquet] object GcsConnectorUtil {
   }
 }
 
+@deprecated(
+  "Not used with gcs-connector 3.x. Set fs.gs.auth.type=APPLICATION_DEFAULT instead.",
+  "0.15.5"
+)
 class ApplicationDefaultTokenProvider() extends AccessTokenProvider {
   private lazy val adc = GoogleCredentials.getApplicationDefault()
   private var conf: Option[Configuration] = None

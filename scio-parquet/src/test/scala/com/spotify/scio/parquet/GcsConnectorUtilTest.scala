@@ -45,6 +45,14 @@ class GcsConnectorUtilTest extends AnyFlatSpec with Matchers {
     conf.get("fs.gs.auth.type") shouldBe "APPLICATION_DEFAULT"
   }
 
+  it should "keep a fs.gs.auth.type value that the user set" in {
+    val conf = ParquetConfiguration.of("fs.gs.auth.type" -> "SERVICE_ACCOUNT_JSON_KEYFILE")
+    GcsConnectorUtil.setCredentials(conf, isLocal = false)
+    conf.get("fs.gs.auth.type") shouldBe "SERVICE_ACCOUNT_JSON_KEYFILE"
+    GcsConnectorUtil.setCredentials(conf, isLocal = true)
+    conf.get("fs.gs.auth.type") shouldBe "SERVICE_ACCOUNT_JSON_KEYFILE"
+  }
+
   private def getInputPaths(sc: ScioContext, path: String): Array[String] = {
     val conf = ParquetConfiguration.empty()
     GcsConnectorUtil.setInputPaths(sc, conf, path)
