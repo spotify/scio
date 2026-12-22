@@ -64,7 +64,7 @@ private[parquet] object GcsConnectorUtil {
 
 @deprecated(
   "Not used with gcs-connector 3.x. Set fs.gs.auth.type=APPLICATION_DEFAULT instead.",
-  "0.15.5"
+  "0.16.4"
 )
 class ApplicationDefaultTokenProvider() extends AccessTokenProvider {
   private lazy val adc = GoogleCredentials.getApplicationDefault()
