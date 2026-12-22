@@ -97,7 +97,7 @@ final case class ParquetAvroIO[T: ClassTag: Coder](path: String) extends ScioIO[
     )(ScioUtil.strippedPath(path), suffix)
     val dynamicDestinations = DynamicFileDestinations
       .constant(fp, SerializableFunctions.identity[T])
-    if (isLocalRunner) GcsConnectorUtil.setCredentials(conf)
+    if (isLocalRunner) GcsConnectorUtil.setCredentials(conf, isLocal = true)
 
     val sink = new ParquetAvroFileBasedSink[T](
       StaticValueProvider.of(tempDirectory),
