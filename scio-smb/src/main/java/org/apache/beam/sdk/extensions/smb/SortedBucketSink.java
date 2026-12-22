@@ -610,7 +610,7 @@ public class SortedBucketSink<K1, K2, V> extends PTransform<PCollection<V>, Writ
                     "Failed to write sorted-bucket file " + bucketShardId, e);
               }
             });
-      } catch (RuntimeException e) {
+      } catch (Throwable e) {
         writer.discard();
         throw e;
       }

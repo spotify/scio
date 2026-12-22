@@ -20,6 +20,7 @@ package org.apache.beam.sdk.extensions.smb;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.ClosedChannelException;
 import java.nio.channels.WritableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -161,6 +162,26 @@ public class StagedUploadChannelTest {
 
     Assert.assertEquals(1, dst.sessions.size());
     Assert.assertEquals("abcdefghijklm", dst.committedString());
+  }
+
+  @Test
+  public void testFailedSpillClosesChannel() throws Exception {
+    final StagedUploadChannel channel =
+        new StagedUploadChannel(
+            "fake://out",
+            () -> {
+              throw new IOException("cannot open destination");
+            },
+            8,
+            3,
+            1L);
+    write(channel, "abcde");
+    Assert.assertThrows(IOException.class, () -> write(channel, "fghij"));
+
+    Assert.assertFalse(channel.isOpen());
+    Assert.assertFalse(Files.exists(channel.localPath()));
+    Assert.assertThrows(ClosedChannelException.class, () -> write(channel, "x"));
+    channel.discard();
   }
 
   @Test

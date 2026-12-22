@@ -459,17 +459,6 @@ public class SortedBucketTransform<FinalKeyT, FinalValueT> extends PTransform<PB
 
       ResourceId dst =
           fileAssignment.forBucket(BucketShardId.of(bucketId, 0), effectiveParallelism, 1);
-      OutputCollector<FinalValueT> outputCollector;
-      final Counter recordsWritten =
-          Metrics.counter(metricsPrefix, metricsPrefix + "-RecordsWritten");
-      try {
-        outputCollector =
-            new OutputCollector<>(
-                fileOperations.createWriter(dst, context.getPipelineOptions()), recordsWritten);
-      } catch (IOException err) {
-        throw new RuntimeException("Failed to create file writer for transformed output", err);
-      }
-
       // get any arbitrary metadata to be able to rehash keys into buckets
       BucketMetadata<?, ?, ?> someArbitraryBucketMetadata =
           sources.get(0).getSourceMetadata().mapping.values().stream().findAny().get().metadata;
@@ -485,9 +474,21 @@ public class SortedBucketTransform<FinalKeyT, FinalValueT> extends PTransform<PB
               bucketId,
               effectiveParallelism,
               context.getPipelineOptions());
+      // Create the reader first. If it fails, no writer is left open.
+      OutputCollector<FinalValueT> outputCollector;
+      final Counter recordsWritten =
+          Metrics.counter(metricsPrefix, metricsPrefix + "-RecordsWritten");
+      try {
+        outputCollector =
+            new OutputCollector<>(
+                fileOperations.createWriter(dst, context.getPipelineOptions()), recordsWritten);
+      } catch (IOException err) {
+        throw new RuntimeException("Failed to create file writer for transformed output", err);
+      }
+
       try {
         mergeAndWrite(iter, context, outputCollector, window);
-      } catch (RuntimeException ex) {
+      } catch (Throwable ex) {
         outputCollector.discard();
         throw ex;
       }

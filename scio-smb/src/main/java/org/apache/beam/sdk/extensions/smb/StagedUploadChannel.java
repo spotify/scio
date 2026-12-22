@@ -40,7 +40,10 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The local disk use of all open staging channels in this JVM is limited to a budget. When a
  * write would go over the budget, the channel copies what it has staged to the destination and
- * streams the rest directly, as an unstaged writer does.
+ * streams the rest directly, as an unstaged writer does. It does the same when a local write fails,
+ * for example because the disk is full. A spilled file uses one upload session, with no retry.
+ *
+ * <p>This class is not thread-safe. Use each instance from one thread.
  */
 class StagedUploadChannel implements WritableByteChannel {
 
@@ -115,10 +118,22 @@ class StagedUploadChannel implements WritableByteChannel {
     if (remote == null && !tryReserve(n)) {
       spillToRemote();
     }
-    if (remote != null) {
-      return writeFully(remote, src);
+    if (remote == null) {
+      final long localPosition = local.position();
+      final int srcPosition = src.position();
+      try {
+        return writeFully(local, src);
+      } catch (ClosedChannelException e) {
+        throw e;
+      } catch (IOException e) {
+        // For example, the local disk is full. Stream to the destination instead of failing.
+        LOG.warn("Failed to stage SMB output for {} on local disk", destination, e);
+        src.position(srcPosition);
+        local.truncate(localPosition);
+        spillToRemote();
+      }
     }
-    return writeFully(local, src);
+    return writeFully(remote, src);
   }
 
   @Override
@@ -193,10 +208,14 @@ class StagedUploadChannel implements WritableByteChannel {
       try {
         copyLocalTo(dst);
       } catch (IOException e) {
-        dst.close();
+        closeQuietly(dst, e);
         throw e;
       }
       remote = dst;
+    } catch (IOException | RuntimeException e) {
+      // The local file is gone and no remote channel is open, so the channel cannot be used.
+      open = false;
+      throw e;
     } finally {
       deleteLocal();
     }
