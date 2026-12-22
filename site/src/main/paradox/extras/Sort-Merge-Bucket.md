@@ -228,6 +228,15 @@ or using @javadoc[SortedBucketOptions](org.apache.beam.sdk.extensions.smb.Sorted
     in the order they're requested, and more space will be freed up once a file is fully read. Note that this is
     a _per worker limit_.
 
+Two more options control how `SortedBucketSink` and `SortedBucketTransform` write output files:
+
+  - `--sortedBucketWriteLocalStagingMb` (default: 0, off): an Integer. If it is above 0, each output file is first
+    written to the worker's local temp directory and uploaded when it is closed. A failed upload is retried with a new
+    upload session. The value is a _per worker limit_ of local disk. If a file does not fit, or a local write fails,
+    the file is streamed directly to the destination, with no retry. The counter
+    `SortedBucketSink-FilesSpilledToRemote` shows how many files were streamed.
+  - `--sortedBucketWriteUploadAttempts` (default: 4): an Integer, the number of upload attempts for each staged file.
+
 ## Testing
 
 As of Scio 0.14, mocking data for SMB transforms is supported in the `com.spotify.scio.testing.JobTest` framework. Prior to Scio 0.14, you can test using real data written to local temp files.

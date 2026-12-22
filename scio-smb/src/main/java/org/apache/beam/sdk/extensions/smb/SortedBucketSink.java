@@ -51,6 +51,7 @@ import org.apache.beam.sdk.io.fs.ResourceId;
 import org.apache.beam.sdk.io.fs.ResourceIdCoder;
 import org.apache.beam.sdk.metrics.Counter;
 import org.apache.beam.sdk.metrics.Metrics;
+import org.apache.beam.sdk.options.PipelineOptions;
 import org.apache.beam.sdk.transforms.Create;
 import org.apache.beam.sdk.transforms.DoFn;
 import org.apache.beam.sdk.transforms.GroupByKey;
@@ -589,14 +590,16 @@ public class SortedBucketSink<K1, K2, V> extends PTransform<PCollection<V>, Writ
     @ProcessElement
     public void processElement(
         @Element KV<BucketShardId, Iterable<byte[]>> element,
-        OutputReceiver<KV<BucketShardId, ResourceId>> out)
+        OutputReceiver<KV<BucketShardId, ResourceId>> out,
+        PipelineOptions options)
         throws IOException {
       final BucketShardId bucketShardId = element.getKey();
       final Iterable<byte[]> records = element.getValue();
       final ResourceId tmpFile = fileAssignment.forBucket(bucketShardId, bucketMetadata);
 
       LOG.info("Writing sorted-bucket {} to temporary file {}", bucketShardId, tmpFile);
-      try (final FileOperations.Writer<V> writer = fileOperations.createWriter(tmpFile)) {
+      final FileOperations.Writer<V> writer = fileOperations.createWriter(tmpFile, options);
+      try {
         records.forEach(
             value -> {
               try {
@@ -607,7 +610,11 @@ public class SortedBucketSink<K1, K2, V> extends PTransform<PCollection<V>, Writ
                     "Failed to write sorted-bucket file " + bucketShardId, e);
               }
             });
+      } catch (Throwable e) {
+        writer.discard();
+        throw e;
       }
+      writer.close();
 
       out.output(KV.of(bucketShardId, tmpFile));
     }
@@ -701,6 +708,7 @@ public class SortedBucketSink<K1, K2, V> extends PTransform<PCollection<V>, Writ
 
         // If bucket hasn't been written, write empty file
         if (!writtenTmpBuckets.containsKey(id)) {
+          // An empty file is small, so it is written directly, without local staging.
           fileOperations.createWriter(finalDst).close();
           bucketDstConsumer.accept(KV.of(id, finalDst));
         } else {

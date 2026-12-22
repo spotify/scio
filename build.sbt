@@ -381,6 +381,19 @@ ThisBuild / mimaBinaryIssueFilters ++= Seq(
   ),
   ProblemFilters.exclude[DirectMissingMethodProblem](
     "com.spotify.scio.extra.sparkey.package#SparkeyScioContext.cachedStringSparkeySideInput$extension"
+  ),
+  // new SMB write options; Beam implements PipelineOptions interfaces, users do not
+  ProblemFilters.exclude[ReversedMissingMethodProblem](
+    "org.apache.beam.sdk.extensions.smb.SortedBucketOptions.getSortedBucketWriteLocalStagingMb"
+  ),
+  ProblemFilters.exclude[ReversedMissingMethodProblem](
+    "org.apache.beam.sdk.extensions.smb.SortedBucketOptions.setSortedBucketWriteLocalStagingMb"
+  ),
+  ProblemFilters.exclude[ReversedMissingMethodProblem](
+    "org.apache.beam.sdk.extensions.smb.SortedBucketOptions.getSortedBucketWriteUploadAttempts"
+  ),
+  ProblemFilters.exclude[ReversedMissingMethodProblem](
+    "org.apache.beam.sdk.extensions.smb.SortedBucketOptions.setSortedBucketWriteUploadAttempts"
   )
 )
 

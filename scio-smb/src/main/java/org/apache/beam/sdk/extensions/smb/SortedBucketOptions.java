@@ -34,4 +34,20 @@ public interface SortedBucketOptions extends PipelineOptions {
   int getSortedBucketReadDiskBufferMb();
 
   void setSortedBucketReadDiskBufferMb(int readDiskBufferMb);
+
+  @Description(
+      "Local disk budget for staged SMB output files on each worker, in MiB. When it is above 0,"
+          + " SMB writes each output file to local disk first and uploads it when the file is"
+          + " closed, with retries. A file that does not fit in the budget is streamed directly."
+          + " 0 turns staging off.")
+  @Default.Integer(0)
+  int getSortedBucketWriteLocalStagingMb();
+
+  void setSortedBucketWriteLocalStagingMb(int writeLocalStagingMb);
+
+  @Description("Number of attempts to upload a staged SMB output file")
+  @Default.Integer(4)
+  int getSortedBucketWriteUploadAttempts();
+
+  void setSortedBucketWriteUploadAttempts(int writeUploadAttempts);
 }

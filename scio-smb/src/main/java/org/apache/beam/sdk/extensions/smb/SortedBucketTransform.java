@@ -255,6 +255,10 @@ public class SortedBucketTransform<FinalKeyT, FinalValueT> extends PTransform<PB
       this.recordsWritten = recordsWritten;
     }
 
+    void discard() {
+      writer.discard();
+    }
+
     void onComplete() {
       try {
         writer.close();
@@ -455,15 +459,6 @@ public class SortedBucketTransform<FinalKeyT, FinalValueT> extends PTransform<PB
 
       ResourceId dst =
           fileAssignment.forBucket(BucketShardId.of(bucketId, 0), effectiveParallelism, 1);
-      OutputCollector<FinalValueT> outputCollector;
-      final Counter recordsWritten =
-          Metrics.counter(metricsPrefix, metricsPrefix + "-RecordsWritten");
-      try {
-        outputCollector = new OutputCollector<>(fileOperations.createWriter(dst), recordsWritten);
-      } catch (IOException err) {
-        throw new RuntimeException("Failed to create file writer for transformed output", err);
-      }
-
       // get any arbitrary metadata to be able to rehash keys into buckets
       BucketMetadata<?, ?, ?> someArbitraryBucketMetadata =
           sources.get(0).getSourceMetadata().mapping.values().stream().findAny().get().metadata;
@@ -479,6 +474,33 @@ public class SortedBucketTransform<FinalKeyT, FinalValueT> extends PTransform<PB
               bucketId,
               effectiveParallelism,
               context.getPipelineOptions());
+      // Create the reader first. If it fails, no writer is left open.
+      OutputCollector<FinalValueT> outputCollector;
+      final Counter recordsWritten =
+          Metrics.counter(metricsPrefix, metricsPrefix + "-RecordsWritten");
+      try {
+        outputCollector =
+            new OutputCollector<>(
+                fileOperations.createWriter(dst, context.getPipelineOptions()), recordsWritten);
+      } catch (IOException err) {
+        throw new RuntimeException("Failed to create file writer for transformed output", err);
+      }
+
+      try {
+        mergeAndWrite(iter, context, outputCollector, window);
+      } catch (Throwable ex) {
+        outputCollector.discard();
+        throw ex;
+      }
+      outputCollector.onComplete();
+      out.output(new MergedBucket(bucketId, dst, effectiveParallelism));
+    }
+
+    private void mergeAndWrite(
+        MultiSourceKeyGroupReader<FinalKeyT> iter,
+        ProcessContext context,
+        OutputCollector<FinalValueT> outputCollector,
+        BoundedWindow window) {
       while (true) {
         try {
           KV<FinalKeyT, CoGbkResult> mergedKeyGroup = iter.readNext();
@@ -501,8 +523,6 @@ public class SortedBucketTransform<FinalKeyT, FinalValueT> extends PTransform<PB
           throw new RuntimeException("Failed to write merged key group", ex);
         }
       }
-      outputCollector.onComplete();
-      out.output(new MergedBucket(bucketId, dst, effectiveParallelism));
     }
   }
 

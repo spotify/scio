@@ -120,6 +120,14 @@ public class SortedBucketSinkTest {
 
   @Test
   @Category(NeedsRunner.class)
+  public void testMultiBucketMultiShardWithLocalStaging() throws Exception {
+    pipeline.getOptions().as(SortedBucketOptions.class).setSortedBucketWriteLocalStagingMb(16);
+    testPrimary(4, 3, false);
+    Assert.assertEquals(0, StagedUploadChannel.stagedBytesInUse());
+  }
+
+  @Test
+  @Category(NeedsRunner.class)
   public void testMultiBucketOneShard() throws Exception {
     testPrimary(2, 1, false);
   }

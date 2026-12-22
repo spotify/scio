@@ -28,6 +28,7 @@ import java.util.stream.IntStream;
 import org.apache.beam.sdk.io.Compression;
 import org.apache.beam.sdk.io.fs.ResolveOptions;
 import org.apache.beam.sdk.io.fs.ResourceId;
+import org.apache.beam.sdk.options.PipelineOptionsFactory;
 import org.apache.beam.sdk.transforms.display.DisplayData;
 import org.apache.beam.sdk.util.MimeTypes;
 import org.hamcrest.MatcherAssert;
@@ -48,6 +49,47 @@ public class JsonFileOperationsTest {
   @Test
   public void testCompression() throws Exception {
     test(Compression.ZSTD);
+  }
+
+  @Test
+  public void testLocalStagingFallsBackWhenTempDirIsMissing() throws Exception {
+    final JsonFileOperations fileOperations = JsonFileOperations.of(Compression.UNCOMPRESSED);
+    final ResourceId file =
+        fromFolder(output).resolve("file.json", ResolveOptions.StandardResolveOptions.RESOLVE_FILE);
+    final SortedBucketOptions options = PipelineOptionsFactory.as(SortedBucketOptions.class);
+    options.setSortedBucketWriteLocalStagingMb(16);
+
+    final String tmpDir = System.getProperty("java.io.tmpdir");
+    System.setProperty("java.io.tmpdir", output.getRoot() + "/missing");
+    final FileOperations.Writer<TableRow> writer;
+    try {
+      writer = fileOperations.createWriter(file, options);
+    } finally {
+      System.setProperty("java.io.tmpdir", tmpDir);
+    }
+    writer.write(new TableRow().set("user", "user01"));
+    writer.close();
+
+    final List<TableRow> actual = new ArrayList<>();
+    fileOperations.iterator(file).forEachRemaining(actual::add);
+    Assert.assertEquals(1, actual.size());
+    Assert.assertEquals(0, StagedUploadChannel.stagedBytesInUse());
+  }
+
+  @Test
+  public void testLocalStagingDiscardDoesNotWriteFile() throws Exception {
+    final JsonFileOperations fileOperations = JsonFileOperations.of(Compression.UNCOMPRESSED);
+    final ResourceId file =
+        fromFolder(output).resolve("file.json", ResolveOptions.StandardResolveOptions.RESOLVE_FILE);
+    final SortedBucketOptions options = PipelineOptionsFactory.as(SortedBucketOptions.class);
+    options.setSortedBucketWriteLocalStagingMb(16);
+
+    final FileOperations.Writer<TableRow> writer = fileOperations.createWriter(file, options);
+    writer.write(new TableRow().set("user", "user01"));
+    writer.discard();
+
+    Assert.assertFalse(new java.io.File(file.toString()).exists());
+    Assert.assertEquals(0, StagedUploadChannel.stagedBytesInUse());
   }
 
   private void test(Compression compression) throws Exception {
