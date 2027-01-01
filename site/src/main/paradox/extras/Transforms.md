@@ -91,6 +91,45 @@ val (ok: SCollection[Int], bad: SCollection[(String, Throwable)]) = elements
   }
 ```
 
+# Deduplicate within a TTL
+
+The @scaladoc[DeduplicateWithin](com.spotify.scio.transforms.syntax.SCollectionDeduplicateSyntax.DeduplicateWithinSCollection) syntax provides a `deduplicateWithin` function that splits a keyed `SCollection` into the first value of each key and the values held back because their key was already seen within a time to live (TTL).
+It keeps one timestamp per key with Beam state and timers, so it needs no external store.
+
+Apply it in front of a transform with side effects, for example an @ref:[AsyncDoFn](AsyncDoFn.md), to send one request per key within the TTL:
+
+```scala mdoc:compile-only
+import com.spotify.scio.values.SCollection
+import com.spotify.scio.transforms._
+import com.spotify.scio.transforms.DoFnWithResource.ResourceType
+import org.apache.beam.sdk.transforms.ParDo
+import org.joda.time.{Duration, Instant}
+import scala.concurrent.Future
+
+class NotifyDoFn extends ScalaAsyncDoFn[(String, String), String, Unit] {
+  override def getResourceType: ResourceType = ResourceType.PER_CLASS
+  override def createResource(): Unit = ()
+  override def processElement(input: (String, String)): Future[String] = ???
+}
+
+val events: SCollection[(String, String)] = ???
+val (first: SCollection[(String, String)], duplicates: SCollection[(String, (String, Instant))]) =
+  events
+    .withName("DeduplicateNotifications")
+    .deduplicateWithin(Duration.standardHours(1))
+val responses: SCollection[String] = first.applyTransform(ParDo.of(new NotifyDoFn))
+```
+
+* The TTL is measured in processing time from the first value of a key. Later values do not extend it.
+* Each value held back comes with the processing time at which the first value of its key was seen.
+* State is kept per key and window. To deduplicate over a period longer than a window, apply it in the global window.
+* A runner may process a bundle more than once, so the request can still be sent more than once and must be idempotent. A key stays marked when its request fails without failing the bundle.
+* The state belongs to the named transform. Keep the name when updating a streaming pipeline, or the keys already seen are forgotten.
+* On bounded input a runner may never fire processing-time timers. Each key and window then outputs one value for the whole job.
+* On Dataflow, draining a pipeline waits for its pending processing-time timers, so a drain can take up to one TTL longer.
+
+Java pipelines, and pipelines that only need the first values, can apply @scaladoc[DeduplicateWithinDoFn](com.spotify.scio.transforms.DeduplicateWithinDoFn) directly, for example with `applyPerKeyDoFn`.
+
 # Pipe
 
 The @scaladoc[Pipe](com.spotify.scio.transforms.syntax.SCollectionPipeSyntax.PipeSCollection) syntax provides a method to pass elements of an `SCollection[String]` to a specified command-line program.

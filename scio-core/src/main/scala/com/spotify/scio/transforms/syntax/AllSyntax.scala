@@ -22,3 +22,4 @@ trait AllSyntax
     with SCollectionParallelismSyntax
     with SCollectionPipeSyntax
     with SCollectionSafeSyntax
+    with SCollectionDeduplicateSyntax
