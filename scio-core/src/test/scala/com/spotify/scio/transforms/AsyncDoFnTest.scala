@@ -23,10 +23,15 @@ import com.google.common.util.concurrent.{ListenableFuture, MoreExecutors}
 import com.spotify.scio.transforms.DoFnWithResource.ResourceType
 import com.spotify.scio.testing._
 import org.apache.beam.sdk.Pipeline.PipelineExecutionException
+import org.apache.beam.sdk.options.PipelineOptions
+import org.apache.beam.sdk.transforms.DoFn.OutputReceiver
+import org.apache.beam.sdk.transforms.windowing.{BoundedWindow, GlobalWindow, PaneInfo}
 import org.apache.beam.sdk.transforms.{DoFn, ParDo}
+import org.apache.beam.sdk.values.{OutputBuilder, TupleTag}
 import org.joda.time.Instant
 import org.scalatest.BeforeAndAfter
 
+import scala.collection.mutable.{Buffer => MBuffer}
 import scala.concurrent.{ExecutionContext, Future}
 
 class AsyncDoFnTest extends PipelineSpec with BeforeAndAfter {
@@ -101,6 +106,56 @@ class AsyncDoFnTest extends PipelineSpec with BeforeAndAfter {
     testFailure(new JavaDoFn(10))
   }
 
+  it should "not drop the output of a future that completes with null" in {
+    // FutureHandlers.Java.addCallback used to route a null result to onFailure with a
+    // null throwable. The error queue rejected it inside the callback, so the bundle
+    // finished with neither an output nor an error for the element.
+    val doFn = new NullJavaDoFn
+    doFn.setup()
+    doFn.startBundle(null)
+
+    val outputBuffer = MBuffer.empty[String]
+    val outputReceiver = new OutputReceiver[String] {
+      override def output(output: String): Unit = outputBuffer += output
+      override def outputWithTimestamp(output: String, timestamp: Instant): Unit =
+        outputBuffer += output
+      override def outputWindowedValue(
+        output: String,
+        timestamp: Instant,
+        windows: java.util.Collection[_ <: BoundedWindow],
+        paneInfo: PaneInfo
+      ): Unit = outputBuffer += output
+      override def builder(value: String): OutputBuilder[String] =
+        this.asInstanceOf[OutputBuilder[String]]
+    }
+    val finishBundleContext = new doFn.FinishBundleContext {
+      override def getPipelineOptions: PipelineOptions = null
+      override def output[T](
+        tag: TupleTag[T],
+        output: T,
+        timestamp: Instant,
+        window: BoundedWindow
+      ): Unit = ()
+      override def output(output: String, timestamp: Instant, window: BoundedWindow): Unit =
+        outputBuffer += output
+    }
+
+    try {
+      doFn.processElement(
+        1,
+        Instant.ofEpochMilli(0),
+        GlobalWindow.INSTANCE,
+        PaneInfo.NO_FIRING,
+        outputReceiver
+      )
+      doFn.finishBundle(finishBundleContext)
+    } finally {
+      doFn.teardown()
+    }
+
+    outputBuffer.toList shouldBe List[String](null)
+  }
+
   "ScalaAsyncDoFn" should "work" in {
     testDoFn(new ScalaDoFn(10), inputs)
   }
@@ -162,6 +217,13 @@ private class JavaDoFn(val numThreads: Int) extends JavaAsyncDoFn[Int, String, J
   override def createResource(): JavaClient = new JavaClient(numThreads)
   override def processElement(input: Int): CompletableFuture[String] =
     getResource.request(input)
+}
+
+private class NullJavaDoFn extends JavaAsyncDoFn[Int, String, Unit] {
+  override def getResourceType: ResourceType = ResourceType.PER_INSTANCE
+  override def createResource(): Unit = ()
+  override def processElement(input: Int): CompletableFuture[String] =
+    CompletableFuture.completedFuture[String](null)
 }
 
 private class ScalaDoFn(val numThreads: Int) extends ScalaAsyncDoFn[Int, String, ScalaClient] {

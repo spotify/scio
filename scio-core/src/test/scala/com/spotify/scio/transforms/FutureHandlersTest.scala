@@ -97,6 +97,26 @@ class FutureHandlersTest extends AnyFlatSpec with Matchers {
       access(chainedFuture) shouldBe "success"
     }
 
+    it should "execute onSuccess when the future completes with null" in {
+      val f = create()
+      var result: Try[String] = null
+      val chainedFuture = handler.addCallback(
+        f,
+        { value =>
+          result = Success(value)
+          null
+        },
+        { e =>
+          result = Failure(e)
+          null
+        }
+      )
+      complete(f)(null)
+      handler.waitForFutures(List(chainedFuture).asJava)
+      result shouldBe Success(null)
+      access(chainedFuture) shouldBe null
+    }
+
     it should "should execute onFailure and propagate original exception" in {
       val f = create()
       var result: Try[String] = null

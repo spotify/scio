@@ -154,10 +154,11 @@ public class FutureHandlers {
         Function<Throwable, Void> onFailure) {
       return future.whenComplete(
           (r, t) -> {
-            if (r != null) {
-              onSuccess.apply(r);
-            } else {
+            // a future may complete successfully with null
+            if (t != null) {
               onFailure.apply(t);
+            } else {
+              onSuccess.apply(r);
             }
           });
     }
