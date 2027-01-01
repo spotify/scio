@@ -25,6 +25,10 @@ import com.spotify.scio.transforms.BaseAsyncLookupDoFn.CacheSupplier
 import com.spotify.scio.transforms.DoFnWithResource.ResourceType
 import com.spotify.scio.transforms.JavaAsyncConverters._
 import com.spotify.scio.util.TransformingCache.SimpleTransformingCache
+import org.apache.beam.sdk.options.PipelineOptions
+import org.apache.beam.sdk.transforms.DoFn.OutputReceiver
+import org.apache.beam.sdk.transforms.windowing.{BoundedWindow, GlobalWindow, PaneInfo}
+import org.apache.beam.sdk.values.{KV, OutputBuilder, TupleTag}
 import org.joda.time.Instant
 
 import java.util.concurrent.atomic.AtomicInteger
@@ -35,7 +39,8 @@ import java.util.concurrent.{
   Executors,
   ThreadPoolExecutor
 }
-import scala.concurrent.Future
+import scala.collection.mutable.{Buffer => MBuffer}
+import scala.concurrent.{Future, Promise}
 import scala.jdk.CollectionConverters._
 import scala.util.{Failure, Success, Try}
 
@@ -152,6 +157,73 @@ class AsyncLookupDoFnTest extends PipelineSpec {
     val errors =
       runWithData(1 to 10)(_.parDo(new CallbackFailingScalaLookupDoFn)).filter(_.getValue.isFailure)
     assert(errors.size == 10)
+  }
+
+  it should "wait for pending lookups in finishBundle when other lookups fail" in {
+    // ScalaFutureHandlers.waitForFutures used to return as soon as one future failed.
+    // finishBundle then flushed before the pending lookups completed and failed the
+    // inputCount == outputCount check, instead of emitting a Failure for the failed lookups.
+    val lookups = (1 to 10).map(_ -> Promise[String]()).toMap
+    val doFn = new PromiseScalaLookupDoFn(lookups)
+    doFn.setup()
+    doFn.startBundle(null)
+
+    val outputBuffer = MBuffer.empty[(Int, Try[String])]
+    def collect(kv: KV[Int, Try[String]]): Unit = {
+      outputBuffer += ((kv.getKey, kv.getValue))
+      ()
+    }
+    val outputReceiver = new OutputReceiver[KV[Int, Try[String]]] {
+      override def output(output: KV[Int, Try[String]]): Unit = collect(output)
+      override def outputWithTimestamp(output: KV[Int, Try[String]], timestamp: Instant): Unit =
+        collect(output)
+      override def outputWindowedValue(
+        output: KV[Int, Try[String]],
+        timestamp: Instant,
+        windows: java.util.Collection[_ <: BoundedWindow],
+        paneInfo: PaneInfo
+      ): Unit = collect(output)
+      override def builder(value: KV[Int, Try[String]]): OutputBuilder[KV[Int, Try[String]]] =
+        this.asInstanceOf[OutputBuilder[KV[Int, Try[String]]]]
+    }
+    val finishBundleContext = new doFn.FinishBundleContext {
+      override def getPipelineOptions: PipelineOptions = null
+      override def output[T](
+        tag: TupleTag[T],
+        output: T,
+        timestamp: Instant,
+        window: BoundedWindow
+      ): Unit = ()
+      override def output(
+        output: KV[Int, Try[String]],
+        timestamp: Instant,
+        window: BoundedWindow
+      ): Unit = collect(output)
+    }
+
+    val timestamp = Instant.ofEpochMilli(0)
+    val window: BoundedWindow = GlobalWindow.INSTANCE
+    val pane: PaneInfo = PaneInfo.NO_FIRING
+
+    (1 to 10).foreach(doFn.processElement(_, timestamp, window, pane, outputReceiver))
+    // lookups 1 to 9 fail once all elements are processed, so their futures are still
+    // tracked when the bundle ends; lookup 10 completes while finishBundle is waiting
+    (1 to 9).foreach(x => lookups(x).failure(new RuntimeException("failure" + x)))
+    val completer = new Thread(() => {
+      Thread.sleep(200)
+      lookups(10).success("success10")
+      ()
+    })
+    completer.start()
+    try {
+      noException should be thrownBy doFn.finishBundle(finishBundleContext)
+    } finally {
+      completer.join(10000)
+      doFn.teardown()
+    }
+
+    outputBuffer.map { case (k, v) => (k, v.isSuccess) } should contain theSameElementsAs
+      (1 to 10).map(x => (x, x == 10))
   }
 }
 
@@ -291,6 +363,15 @@ class CallbackFailingScalaLookupDoFn extends ScalaAsyncLookupDoFn[Int, String, A
       ),
       onFailure
     )
+}
+
+class PromiseScalaLookupDoFn(lookups: Map[Int, Promise[String]])
+    extends ScalaAsyncLookupDoFn[Int, String, AsyncClient]() {
+  override def getResourceType: ResourceType = ResourceType.PER_INSTANCE
+  override def getTimeout: java.time.Duration = java.time.Duration.ofSeconds(10)
+  override protected def newClient(): AsyncClient = null
+  override def asyncLookup(session: AsyncClient, input: Int): Future[String] =
+    lookups(input).future
 }
 
 private class ClosableAsyncLookupDoFn extends ScalaAsyncDoFn[Int, String, CloseableResource] {

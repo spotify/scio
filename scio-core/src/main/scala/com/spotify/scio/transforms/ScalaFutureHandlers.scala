@@ -38,7 +38,10 @@ trait ScalaFutureHandlers[T] extends FutureHandlers.Base[Future[T], T] {
     val timeout = Option(getTimeout)
       .map(_.toMillis.millis)
       .getOrElse(Duration.Inf)
-    Await.ready(Future.sequence(futures.asScala), timeout)
+    // Future.sequence completes as soon as one future fails. Lift every outcome into a
+    // success so that all futures are awaited, as the Guava and Java handlers do
+    val settled = futures.asScala.map(_.transform(Success(_)))
+    Await.ready(Future.sequence(settled), timeout)
   }
 
   override def addCallback(
