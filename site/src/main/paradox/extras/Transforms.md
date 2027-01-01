@@ -102,6 +102,7 @@ Apply it in front of a transform with side effects, for example an @ref:[AsyncDo
 import com.spotify.scio.values.SCollection
 import com.spotify.scio.transforms._
 import com.spotify.scio.transforms.DoFnWithResource.ResourceType
+import org.apache.beam.sdk.transforms.ParDo
 import org.joda.time.{Duration, Instant}
 import scala.concurrent.Future
 
@@ -116,7 +117,7 @@ val (first: SCollection[(String, String)], duplicates: SCollection[(String, (Str
   events
     .withName("DeduplicateNotifications")
     .deduplicateWithin(Duration.standardHours(1))
-val responses: SCollection[String] = first.parDo(new NotifyDoFn)
+val responses: SCollection[String] = first.applyTransform(ParDo.of(new NotifyDoFn))
 ```
 
 * The TTL is measured in processing time from the first value of a key. Later values do not extend it.
