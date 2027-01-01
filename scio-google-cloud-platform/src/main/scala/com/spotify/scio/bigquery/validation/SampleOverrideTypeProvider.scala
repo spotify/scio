@@ -84,9 +84,10 @@ final class SampleOverrideTypeProvider extends OverrideTypeProvider {
       case Some(tuple) =>
         val (_, correspondingType) = tuple
         val name = correspondingType.getPackage.getName + "." + correspondingType.getSimpleName
-        // GenericRecord read format returns a Utf8, not a String
+        // GenericRecord may return Utf8 for STRING overrides or a boxed number
+        // for INTEGER/FLOAT overrides.
         val instanceOfType =
-          q"${c.parse(name)}.parse(${c.parse(s"$tree.asInstanceOf[CharSequence].toString")})"
+          q"${c.parse(name)}.parse(${c.parse(s"$tree.toString")})"
         instanceOfType
       case None => throw new IllegalArgumentException("Should never be here")
     }
