@@ -35,6 +35,10 @@ class JavaFutureHandler extends FutureHandlers.Java[String] {
   override def getTimeout: JDuration = JDuration.ofMillis(500)
 }
 
+class ScalaFutureHandler extends ScalaFutureHandlers[String] {
+  override def getTimeout: JDuration = JDuration.ofSeconds(10)
+}
+
 class RejectFutureHandler extends FutureHandlers.Guava[String] {
   override def getCallbackExecutor: Executor = _ => throw new RejectedExecutionException("Rejected")
 }
@@ -256,4 +260,53 @@ class FutureHandlersTest extends AnyFlatSpec with Matchers {
     _.cancel(true),
     _.get()
   )
+
+  // Scala futures cannot be driven through the shared behavior above:
+  // a Promise is not a Future, and there is no cancellation
+  private def scalaWaitForFutures(
+    handler: ScalaFutureHandlers[String],
+    futures: Future[String]*
+  ): Future[Unit] =
+    Future(handler.waitForFutures(futures.asJava))
+
+  "Scala handler" should "block until all futures complete" in {
+    val p1 = Promise[String]()
+    val p2 = Promise[String]()
+    val backgroundTask = scalaWaitForFutures(new ScalaFutureHandler, p1.future, p2.future)
+
+    p1.success("f1 done")
+    a[TimeoutException] shouldBe thrownBy(Await.ready(backgroundTask, 200.millis))
+    p2.success("f2 done")
+    Await.result(backgroundTask, 1.second)
+  }
+
+  it should "keep waiting for a pending future when an earlier future fails" in {
+    val failed = Promise[String]()
+    val pending = Promise[String]()
+    val backgroundTask = scalaWaitForFutures(new ScalaFutureHandler, failed.future, pending.future)
+
+    failed.failure(new Exception("failed"))
+    a[TimeoutException] shouldBe thrownBy(Await.ready(backgroundTask, 200.millis))
+    pending.success("done")
+    noException shouldBe thrownBy(Await.result(backgroundTask, 1.second))
+  }
+
+  it should "keep waiting for a pending future when a later future fails" in {
+    val pending = Promise[String]()
+    val failed = Promise[String]()
+    val backgroundTask = scalaWaitForFutures(new ScalaFutureHandler, pending.future, failed.future)
+
+    failed.failure(new Exception("failed"))
+    a[TimeoutException] shouldBe thrownBy(Await.ready(backgroundTask, 200.millis))
+    pending.success("done")
+    noException shouldBe thrownBy(Await.result(backgroundTask, 1.second))
+  }
+
+  it should "throw a timeout exception" in {
+    val handler = new ScalaFutureHandlers[String] {
+      override def getTimeout: JDuration = JDuration.ofMillis(500)
+    }
+    val pending = Promise[String]()
+    a[TimeoutException] shouldBe thrownBy(handler.waitForFutures(List(pending.future).asJava))
+  }
 }
