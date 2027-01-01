@@ -175,7 +175,18 @@ private[types] object ConverterProvider {
       val provider: OverrideTypeProvider =
         OverrideTypeProviderFinder.getProvider
       tpe match {
-        case t if provider.shouldOverrideType(c)(t) => q"$tree.toString"
+        case t if provider.shouldOverrideType(c)(t) =>
+          q"""{
+            val bqType = _root_.com.spotify.scio.bigquery.validation.OverrideTypeProviderFinder
+              .getProvider
+              .getBigQueryType(_root_.scala.reflect.runtime.universe.typeOf[$t])
+            bqType match {
+              case "INTEGER" | "INT64" => $tree.toString.toLong
+              case "FLOAT" | "FLOAT64" => $tree.toString.toDouble
+              case "BOOLEAN" | "BOOL"  => $tree.toString.toBoolean
+              case _                   => $tree.toString
+            }
+          }"""
         case t if t =:= typeOf[Boolean]             => tree
         case t if t =:= typeOf[Int]                 => q"$tree.toLong"
         case t if t =:= typeOf[Long]                => tree
